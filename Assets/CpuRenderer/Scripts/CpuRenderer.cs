@@ -18,13 +18,13 @@ public class CpuRenderer : MonoBehaviour
         public int FirstClipVertex;
     }
 
-    public const int TILE_SIZE = 32;
     private const int CACHE_LINE_PADDING = 16;
 
     private static readonly ProfilerMarker gatherMarker = new ProfilerMarker("CpuRenderer.Gather");
     private static readonly ProfilerMarker worldToClipMarker = new ProfilerMarker("CpuRenderer.WorldToClip");
     private static readonly ProfilerMarker cullClipMarker = new ProfilerMarker("CpuRenderer.CullClip");
     private static readonly ProfilerMarker setupMarker = new ProfilerMarker("CpuRenderer.Setup");
+    private static readonly ProfilerMarker binningMarker = new ProfilerMarker("CpuRenderer.Bin");
     private static readonly ProfilerMarker rasterMarker = new ProfilerMarker("CpuRenderer.Raster");
     private static readonly ProfilerMarker applyMarker = new ProfilerMarker("CpuRenderer.Apply");
 
@@ -33,6 +33,7 @@ public class CpuRenderer : MonoBehaviour
     public Camera Camera;
 
     private Vector2Int paddedResolution;
+    private int2 tileCount;
     private Texture2D colorBuffer;
     private NativeArray<float> depthBuffer;
     private Vector2Int lastScreenSize;
@@ -43,6 +44,8 @@ public class CpuRenderer : MonoBehaviour
     private NativeList<float4> clipVertices;
     private NativeList<Geometry.ClippedTriangle> clippedTriangles;
     private NativeList<TriangleSetup> triangleSetups;
+    private NativeArray<int> binCounts, binStarts;
+    private NativeList<int> binnedTriangles;
 
 
     public int GetIntegerScaling()
@@ -77,6 +80,8 @@ public class CpuRenderer : MonoBehaviour
         RawImage.rectTransform.anchorMax = Vector2.zero;
         RawImage.rectTransform.pivot = Vector2.zero;
 
+        int2 renderSize = new int2((int)RenderResolution.x, (int)RenderResolution.y);
+        tileCount = (renderSize + TILE_SIZE - 1) / TILE_SIZE;
         UpdateRenderRectScale();
 
         meshLibrary = new MeshLibrary();
@@ -84,6 +89,9 @@ public class CpuRenderer : MonoBehaviour
         meshInstances = new NativeList<MeshInstance>(Allocator.Persistent);
         triangleSetups = new NativeList<TriangleSetup>(Allocator.Persistent);
         clippedTriangles = new NativeList<Geometry.ClippedTriangle>(Allocator.Persistent);
+        binCounts = new NativeArray<int>(tileCount.x * tileCount.y, Allocator.Persistent);
+        binStarts = new NativeArray<int>(tileCount.x * tileCount.y, Allocator.Persistent);
+        binnedTriangles = new NativeList<int>(Allocator.Persistent);
         depthBuffer = new NativeArray<float>(paddedResolution.x * paddedResolution.y, Allocator.Persistent);
         Debug.Assert(Camera != null, "Camera is not assigned.", this);
         Camera.enabled = false;
@@ -162,14 +170,39 @@ public class CpuRenderer : MonoBehaviour
             }.Run();
         }
 
+        using (binningMarker.Auto())
+        {
+            new BinTrianglesJob
+            {
+                Setups = triangleSetups.AsArray(),
+                TileCount = tileCount,
+                BinCounts = binCounts,
+                BinStarts = binStarts,
+                BinnedTriangles = binnedTriangles,
+            }.Run();
+        }
+
         using (rasterMarker.Auto())
         {
             new RasterJob
             {
                 Setups = triangleSetups.AsArray(),
                 ClearColor = new Color32(32, 32, 32, 255),
+                TileCount = tileCount,
+                BinCounts = binCounts,
+                BinStarts = binStarts,
+                BinnedTriangles = binnedTriangles.AsArray(),
                 Framebuffer = framebuffer,
             }.Run();
+        }
+
+        if (Keyboard.current.hKey.isPressed)
+        {
+            BinningDebug.DrawHeatmap(framebuffer, tileCount, binCounts);
+        }
+        if (Keyboard.current.bKey.wasPressedThisFrame)
+        {
+            BinningDebug.LogReport(triangleSetups.AsArray(), tileCount, binCounts, binStarts, binnedTriangles.AsArray());
         }
 
         if (Keyboard.current.ctrlKey.isPressed)
@@ -257,6 +290,18 @@ public class CpuRenderer : MonoBehaviour
         if (triangleSetups.IsCreated)
         {
             triangleSetups.Dispose();
+        }
+        if (binCounts.IsCreated)
+        {
+            binCounts.Dispose();
+        }
+        if (binStarts.IsCreated)
+        {
+            binStarts.Dispose();
+        }
+        if (binnedTriangles.IsCreated)
+        {
+            binnedTriangles.Dispose();
         }
         meshLibrary?.Dispose();
         stageTimings?.Dispose();

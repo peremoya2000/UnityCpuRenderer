@@ -4,6 +4,7 @@ using UnityEngine;
 
 public static class Rasterizer
 {
+    public const int TILE_SIZE = 32;
     public const float GUARD_BAND_SCALE = 2f;
     private const int SUBPIXEL_BITS = 4;
     private const int SUBPIXEL_SCALE = 1 << SUBPIXEL_BITS;
