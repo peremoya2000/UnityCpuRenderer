@@ -193,7 +193,7 @@ public class CpuRenderer : MonoBehaviour
                 BinStarts = binStarts,
                 BinnedTriangles = binnedTriangles.AsArray(),
                 Framebuffer = framebuffer,
-            }.Run();
+            }.Schedule(tileCount.x * tileCount.y, 1).Complete();
         }
 
         if (Keyboard.current.hKey.isPressed)

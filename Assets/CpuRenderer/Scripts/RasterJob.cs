@@ -6,7 +6,7 @@ using UnityEngine;
 using static Rasterizer;
 
 [BurstCompile(CompileSynchronously = true)]
-public struct RasterJob : IJob
+public struct RasterJob : IJobParallelFor
 {
     public Framebuffer Framebuffer;
     public Color32 ClearColor;
@@ -15,28 +15,23 @@ public struct RasterJob : IJob
     [ReadOnly] public NativeArray<int> BinCounts, BinStarts;
     [ReadOnly] public NativeArray<int> BinnedTriangles;
 
-    public void Execute()
+    public void Execute(int tileIndex)
     {
-        int totalTiles = TileCount.x * TileCount.y;
+        int4 tileRect;
+        tileRect.x = (tileIndex % TileCount.x) * TILE_SIZE;
+        tileRect.y = (tileIndex / TileCount.x) * TILE_SIZE;
+        tileRect.z = tileRect.x + TILE_SIZE - 1;
+        tileRect.w = tileRect.y + TILE_SIZE - 1;
 
-        for (int tileIndex = 0; tileIndex < totalTiles; ++tileIndex)
+        ClearRect(tileRect);
+
+        int start = BinStarts[tileIndex];
+        int count = BinCounts[tileIndex];
+        for (int k = start; k < start + count; ++k)
         {
-            int4 tileRect;
-            tileRect.x = (tileIndex % TileCount.x) * TILE_SIZE;
-            tileRect.y = (tileIndex / TileCount.x) * TILE_SIZE;
-            tileRect.z = tileRect.x + TILE_SIZE - 1;
-            tileRect.w = tileRect.y + TILE_SIZE - 1;
-
-            ClearRect(tileRect);
-
-            int start = BinStarts[tileIndex];
-            int count = BinCounts[tileIndex];
-            for (int k = start; k < start + count; ++k)
-            {
-                TriangleSetup triSetup = Setups[BinnedTriangles[k]];
-                int4 intersectedRect = GetIntersectingRect(triSetup.Bounds, tileRect);
-                Rasterizer.DrawTriangle(Framebuffer, triSetup, intersectedRect);
-            }
+            TriangleSetup triSetup = Setups[BinnedTriangles[k]];
+            int4 intersectedRect = GetIntersectingRect(triSetup.Bounds, tileRect);
+            Rasterizer.DrawTriangle(Framebuffer, triSetup, intersectedRect);
         }
     }
 
