@@ -38,7 +38,7 @@ public class MeshLibrary : IDisposable
         if (FaceNormals.IsCreated) FaceNormals.Dispose();
     }
 
-    private MeshEntry Add(Mesh mesh) 
+    private MeshEntry Add(Mesh mesh)
     {
         Vector3[] vertices = mesh.vertices;
         int[] indices = mesh.triangles;

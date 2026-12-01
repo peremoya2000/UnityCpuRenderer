@@ -10,21 +10,8 @@ using static Rasterizer;
 
 public class CpuRenderer : MonoBehaviour
 {
-    public struct MeshInstance
-    {
-        public MeshEntry Mesh;
-        public float4x4 ModelViewProjection;
-        public float3 LocalCameraPosition;
-        public int FirstClipVertex;
-    }
-
     private const int CACHE_LINE_PADDING = 16;
 
-    private static readonly ProfilerMarker gatherMarker = new ProfilerMarker("CpuRenderer.Gather");
-    private static readonly ProfilerMarker worldToClipMarker = new ProfilerMarker("CpuRenderer.WorldToClip");
-    private static readonly ProfilerMarker cullClipMarker = new ProfilerMarker("CpuRenderer.CullClip");
-    private static readonly ProfilerMarker setupMarker = new ProfilerMarker("CpuRenderer.Setup");
-    private static readonly ProfilerMarker binningMarker = new ProfilerMarker("CpuRenderer.Bin");
     private static readonly ProfilerMarker rasterMarker = new ProfilerMarker("CpuRenderer.Raster");
     private static readonly ProfilerMarker applyMarker = new ProfilerMarker("CpuRenderer.Apply");
 
@@ -39,14 +26,12 @@ public class CpuRenderer : MonoBehaviour
     private Vector2Int lastScreenSize;
     private FrameTimeStatistics frameTimeStatistics;
     private StageTimings stageTimings;
-    private NativeList<MeshInstance> meshInstances;
     private MeshLibrary meshLibrary;
-    private NativeList<float4> clipVertices;
-    private NativeList<Geometry.ClippedTriangle> clippedTriangles;
-    private NativeList<TriangleSetup> triangleSetups;
-    private NativeArray<int> binCounts, binStarts;
-    private NativeList<int> binnedTriangles;
-
+    private GatherStage gatherStage;
+    private WorldToClipStage worldToClipStage;
+    private CullClipStage cullClipStage;
+    private SetupTrianglesStage setupStage;
+    private BinTrianglesStage binningStage;
 
     public int GetIntegerScaling()
     {
@@ -84,17 +69,15 @@ public class CpuRenderer : MonoBehaviour
         tileCount = (renderSize + TILE_SIZE - 1) / TILE_SIZE;
         UpdateRenderRectScale();
 
-        meshLibrary = new MeshLibrary();
-        clipVertices = new NativeList<float4>(Allocator.Persistent);
-        meshInstances = new NativeList<MeshInstance>(Allocator.Persistent);
-        triangleSetups = new NativeList<TriangleSetup>(Allocator.Persistent);
-        clippedTriangles = new NativeList<Geometry.ClippedTriangle>(Allocator.Persistent);
-        binCounts = new NativeArray<int>(tileCount.x * tileCount.y, Allocator.Persistent);
-        binStarts = new NativeArray<int>(tileCount.x * tileCount.y, Allocator.Persistent);
-        binnedTriangles = new NativeList<int>(Allocator.Persistent);
-        depthBuffer = new NativeArray<float>(paddedResolution.x * paddedResolution.y, Allocator.Persistent);
         Debug.Assert(Camera != null, "Camera is not assigned.", this);
         Camera.enabled = false;
+        meshLibrary = new MeshLibrary();
+        gatherStage = new GatherStage(Camera, RenderResolution.x / RenderResolution.y);
+        worldToClipStage = new WorldToClipStage();
+        cullClipStage = new CullClipStage();
+        setupStage = new SetupTrianglesStage(renderSize);
+        binningStage = new BinTrianglesStage(tileCount);
+        depthBuffer = new NativeArray<float>(paddedResolution.x * paddedResolution.y, Allocator.Persistent);
 
         frameTimeStatistics = new FrameTimeStatistics();
         stageTimings = new StageTimings();
@@ -127,82 +110,35 @@ public class CpuRenderer : MonoBehaviour
             RenderSize = new int2((int)RenderResolution.x, (int)RenderResolution.y),
         };
 
-        //Unity uses forward = Z, but Matrix4x4.Perspective expects forward = -Z, so we need to flip the Z axis in the view matrix.
-        Matrix4x4 view = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.TRS(Camera.transform.position, Camera.transform.rotation, Vector3.one).inverse;
-        Matrix4x4 perspective = Matrix4x4.Perspective(Camera.fieldOfView, RenderResolution.x / RenderResolution.y, Camera.nearClipPlane, 1000f);
-        Matrix4x4 viewProjection = perspective * view;
+        NativeArray<MeshInstance> meshInstances = gatherStage.Run(meshLibrary);
 
-        using (gatherMarker.Auto()) { GatherInstances(viewProjection); }
+        NativeArray<float4> clipVertices = worldToClipStage.Run(meshInstances, meshLibrary);
 
-        using (worldToClipMarker.Auto())
-        {
-            new WorldToClipJob
-            {
-                Instances = meshInstances.AsArray(),
-                VertexBuffer = meshLibrary.VertexBuffer.AsArray(),
-                ClipVertices = clipVertices.AsArray(),
-            }.Run();
-        }
+        NativeArray<Geometry.ClippedTriangle> clippedTriangles = cullClipStage.Run(meshInstances, meshLibrary, clipVertices, Camera.nearClipPlane);
 
-        using (cullClipMarker.Auto())
-        {
-            clippedTriangles.Clear();
-            new CullClipJob
-            {
-                Instances = meshInstances.AsArray(),
-                VertexBuffer = meshLibrary.VertexBuffer.AsArray(),
-                IndexBuffer = meshLibrary.IndexBuffer.AsArray(),
-                FaceNormals = meshLibrary.FaceNormals.AsArray(),
-                ClipVertices = clipVertices.AsArray(),
-                Near = Camera.nearClipPlane,
-                ClippedTriangles = clippedTriangles,
-            }.Run();
-        }
+        NativeArray<TriangleSetup> triangleSetups = setupStage.Run(clippedTriangles);
 
-        using (setupMarker.Auto())
-        {
-            triangleSetups.Resize(clippedTriangles.Length, NativeArrayOptions.UninitializedMemory);
-            new SetupTrianglesJob
-            {
-                ClippedTriangles = clippedTriangles.AsArray(),
-                Setups = triangleSetups.AsArray(),
-                RenderSize = new int2((int)RenderResolution.x, (int)RenderResolution.y),
-            }.Run();
-        }
-
-        using (binningMarker.Auto())
-        {
-            new BinTrianglesJob
-            {
-                Setups = triangleSetups.AsArray(),
-                TileCount = tileCount,
-                BinCounts = binCounts,
-                BinStarts = binStarts,
-                BinnedTriangles = binnedTriangles,
-            }.Run();
-        }
+        Bins bins = binningStage.Run(triangleSetups);
 
         using (rasterMarker.Auto())
         {
             new RasterJob
             {
-                Setups = triangleSetups.AsArray(),
+                Setups = triangleSetups,
                 ClearColor = new Color32(32, 32, 32, 255),
                 TileCount = tileCount,
-                BinCounts = binCounts,
-                BinStarts = binStarts,
-                BinnedTriangles = binnedTriangles.AsArray(),
+                Bins = bins,
                 Framebuffer = framebuffer,
             }.Schedule(tileCount.x * tileCount.y, 1).Complete();
         }
 
         if (Keyboard.current.hKey.isPressed)
         {
-            BinningDebug.DrawHeatmap(framebuffer, tileCount, binCounts);
+            BinningDebug.DrawHeatmap(framebuffer, tileCount, bins);
         }
         if (Keyboard.current.bKey.wasPressedThisFrame)
         {
-            BinningDebug.LogReport(triangleSetups.AsArray(), tileCount, binCounts, binStarts, binnedTriangles.AsArray());
+            BinningDebug.LogReport(triangleSetups, tileCount, bins);
         }
 
         if (Keyboard.current.ctrlKey.isPressed)
@@ -227,43 +163,6 @@ public class CpuRenderer : MonoBehaviour
         }
     }
 
-    private void GatherInstances(Matrix4x4 viewProjection)
-    {
-        meshInstances.Clear();
-        int clipVertexCount = 0;
-
-        MeshRenderer[] renderers = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.InstanceID);
-        for (int i = 0; i < renderers.Length; ++i)
-        {
-            MeshRenderer renderer = renderers[i];
-            if (!renderer.enabled) continue;
-            Bounds bounds = renderer.bounds;
-            if (Geometry.IsBoxOffScreen(viewProjection, bounds.center, bounds.extents, Camera.nearClipPlane))
-            {
-                continue;
-            }
-            MeshInstance meshInstance = default;
-            meshInstance.Mesh = meshLibrary.GetOrAdd(GetMesh(renderer));
-            meshInstance.ModelViewProjection = viewProjection * renderer.transform.localToWorldMatrix;
-            meshInstance.LocalCameraPosition = math.mul(math.inverse(renderer.transform.localToWorldMatrix), new float4(Camera.transform.position, 1f)).xyz;
-            meshInstance.FirstClipVertex = clipVertexCount;
-            meshInstances.Add(meshInstance);
-
-            clipVertexCount += meshInstance.Mesh.VertexCount;
-        }
-
-        clipVertices.Resize(clipVertexCount, NativeArrayOptions.UninitializedMemory);
-    }
-
-    private static Mesh GetMesh(MeshRenderer renderer)
-    {
-        renderer.TryGetComponent(out MeshFilter filter);
-        Debug.Assert(filter != null && filter.sharedMesh != null, $"{renderer.name} has a MeshRenderer but no mesh.", renderer);
-        Debug.Assert(filter.sharedMesh.isReadable, $"{filter.sharedMesh.name} needs Read/Write enabled.", renderer);
-        Debug.Assert(!renderer.isPartOfStaticBatch, $"{renderer.name} was static-batched. Turn off Static Batching in Player Settings.", renderer);
-        return filter.sharedMesh;
-    }
-
     private void OnDestroy()
     {
         if (colorBuffer != null)
@@ -275,35 +174,12 @@ public class CpuRenderer : MonoBehaviour
         {
             depthBuffer.Dispose();
         }
-        if (clipVertices.IsCreated)
-        {
-            clipVertices.Dispose();
-        }
-        if (meshInstances.IsCreated)
-        {
-            meshInstances.Dispose();
-        }
-        if (clippedTriangles.IsCreated)
-        {
-            clippedTriangles.Dispose();
-        }
-        if (triangleSetups.IsCreated)
-        {
-            triangleSetups.Dispose();
-        }
-        if (binCounts.IsCreated)
-        {
-            binCounts.Dispose();
-        }
-        if (binStarts.IsCreated)
-        {
-            binStarts.Dispose();
-        }
-        if (binnedTriangles.IsCreated)
-        {
-            binnedTriangles.Dispose();
-        }
         meshLibrary?.Dispose();
+        gatherStage?.Dispose();
+        worldToClipStage?.Dispose();
+        cullClipStage?.Dispose();
+        setupStage?.Dispose();
+        binningStage?.Dispose();
         stageTimings?.Dispose();
     }
 

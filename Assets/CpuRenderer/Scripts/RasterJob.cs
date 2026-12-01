@@ -12,8 +12,7 @@ public struct RasterJob : IJobParallelFor
     public Color32 ClearColor;
     public int2 TileCount;
     [ReadOnly] public NativeArray<TriangleSetup> Setups;
-    [ReadOnly] public NativeArray<int> BinCounts, BinStarts;
-    [ReadOnly] public NativeArray<int> BinnedTriangles;
+    [ReadOnly] public Bins Bins;
 
     public void Execute(int tileIndex)
     {
@@ -25,11 +24,11 @@ public struct RasterJob : IJobParallelFor
 
         ClearRect(tileRect);
 
-        int start = BinStarts[tileIndex];
-        int count = BinCounts[tileIndex];
+        int start = Bins.Starts[tileIndex];
+        int count = Bins.Counts[tileIndex];
         for (int k = start; k < start + count; ++k)
         {
-            TriangleSetup triSetup = Setups[BinnedTriangles[k]];
+            TriangleSetup triSetup = Setups[Bins.TriangleIndices[k]];
             int4 intersectedRect = GetIntersectingRect(triSetup.Bounds, tileRect);
             Rasterizer.DrawTriangle(Framebuffer, triSetup, intersectedRect);
         }

@@ -1,9 +1,45 @@
+using System;
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
-using static CpuRenderer;
+using Unity.Profiling;
 using static Geometry;
+
+public class CullClipStage : IDisposable
+{
+    private static readonly ProfilerMarker marker = new ProfilerMarker("CpuRenderer.CullClip");
+    private NativeList<ClippedTriangle> clippedTriangles;
+    public CullClipStage()
+    {
+        clippedTriangles = new NativeList<ClippedTriangle>(Allocator.Persistent);
+    }
+    public NativeArray<ClippedTriangle> Run(NativeArray<MeshInstance> instances, MeshLibrary meshLibrary, NativeArray<float4> clipVertices, float near)
+    {
+        using (marker.Auto())
+        {
+            clippedTriangles.Clear();
+            new CullClipJob
+            {
+                Instances = instances,
+                VertexBuffer = meshLibrary.VertexBuffer.AsArray(),
+                IndexBuffer = meshLibrary.IndexBuffer.AsArray(),
+                FaceNormals = meshLibrary.FaceNormals.AsArray(),
+                ClipVertices = clipVertices,
+                Near = near,
+                ClippedTriangles = clippedTriangles
+            }.Run();
+            return clippedTriangles.AsArray();
+        }
+    }
+    public void Dispose()
+    {
+        if (clippedTriangles.IsCreated)
+        {
+            clippedTriangles.Dispose();
+        }
+    }
+}
 
 [BurstCompile(CompileSynchronously = true)]
 public struct CullClipJob : IJob

@@ -11,11 +11,11 @@ public static class BinningDebug
     private static readonly Color32 coldColor = new Color32(0, 64, 255, 255);
     private static readonly Color32 hotColor = new Color32(255, 0, 0, 255);
 
-    public static void DrawHeatmap(Framebuffer framebuffer, int2 tileCount, NativeArray<int> binCounts)
+    public static void DrawHeatmap(Framebuffer framebuffer, int2 tileCount, Bins bins)
     {
-        for (int tileIndex = 0; tileIndex < binCounts.Length; ++tileIndex)
+        for (int tileIndex = 0; tileIndex < bins.Counts.Length; ++tileIndex)
         {
-            int count = binCounts[tileIndex];
+            int count = bins.Counts[tileIndex];
             if (count == 0) continue;
 
             float heat = math.saturate(math.log2(1 + count) / HEATMAP_FULL_LOG2);
@@ -32,33 +32,33 @@ public static class BinningDebug
         }
     }
 
-    public static void LogReport(NativeArray<TriangleSetup> setups, int2 tileCount, NativeArray<int> binCounts, NativeArray<int> binStarts, NativeArray<int> binnedTriangles)
+    public static void LogReport(NativeArray<TriangleSetup> setups, int2 tileCount, Bins bins)
     {
-        string error = FindBinningError(setups, tileCount, binCounts, binStarts, binnedTriangles);
+        string error = FindBinningError(setups, tileCount, bins);
         if (error != null)
         {
             Debug.LogError($"Binning is invalid: {error}");
         }
-        Debug.Log(BuildSummary(binCounts, binnedTriangles.Length));
+        Debug.Log(BuildSummary(bins.Counts, bins.TriangleIndices.Length));
     }
 
-    private static string FindBinningError(NativeArray<TriangleSetup> setups, int2 tileCount, NativeArray<int> binCounts, NativeArray<int> binStarts, NativeArray<int> binnedTriangles)
+    private static string FindBinningError(NativeArray<TriangleSetup> setups, int2 tileCount, Bins bins)
     {
         int totalTiles = tileCount.x * tileCount.y;
         int expectedStart = 0;
         for (int tileIndex = 0; tileIndex < totalTiles; ++tileIndex)
         {
-            int start = binStarts[tileIndex];
-            int end = start + binCounts[tileIndex];
+            int start = bins.Starts[tileIndex];
+            int end = start + bins.Counts[tileIndex];
             if (start != expectedStart) return $"tile {tileIndex} starts at slot {start}, but the previous tile ends at {expectedStart}.";
-            if (end > binnedTriangles.Length) return $"tile {tileIndex} ends at slot {end}, past the list length {binnedTriangles.Length}.";
+            if (end > bins.TriangleIndices.Length) return $"tile {tileIndex} ends at slot {end}, past the list length {bins.TriangleIndices.Length}.";
 
             int4 tileRect = GetTileRect(tileIndex, tileCount);
             for (int slot = start; slot < end; ++slot)
             {
-                int triangleIndex = binnedTriangles[slot];
+                int triangleIndex = bins.TriangleIndices[slot];
                 if (triangleIndex < 0 || triangleIndex >= setups.Length) return $"tile {tileIndex}, slot {slot} holds {triangleIndex}, which is not a triangle index.";
-                if (slot > start && binnedTriangles[slot - 1] >= triangleIndex) return $"tile {tileIndex} is not strictly ascending at slot {slot}.";
+                if (slot > start && bins.TriangleIndices[slot - 1] >= triangleIndex) return $"tile {tileIndex} is not strictly ascending at slot {slot}.";
                 if (!Overlaps(setups[triangleIndex].Bounds, tileRect)) return $"tile {tileIndex} lists triangle {triangleIndex}, whose bounds miss the tile.";
             }
 
@@ -67,11 +67,11 @@ public static class BinningDebug
             {
                 if (Overlaps(setups[i].Bounds, tileRect)) overlapping++;
             }
-            if (overlapping != binCounts[tileIndex]) return $"tile {tileIndex} lists {binCounts[tileIndex]} triangles, but {overlapping} overlap it.";
+            if (overlapping != bins.Counts[tileIndex]) return $"tile {tileIndex} lists {bins.Counts[tileIndex]} triangles, but {overlapping} overlap it.";
 
             expectedStart = end;
         }
-        if (expectedStart != binnedTriangles.Length) return $"the bins end at slot {expectedStart}, but the list holds {binnedTriangles.Length}.";
+        if (expectedStart != bins.TriangleIndices.Length) return $"the bins end at slot {expectedStart}, but the list holds {bins.TriangleIndices.Length}.";
         return null;
     }
 
