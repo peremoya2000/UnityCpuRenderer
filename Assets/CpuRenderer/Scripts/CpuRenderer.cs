@@ -138,7 +138,7 @@ public class CpuRenderer : MonoBehaviour
         }
         if (Keyboard.current.bKey.wasPressedThisFrame)
         {
-            BinningDebug.LogReport(triangleSetups, tileCount, bins);
+            BinningDebug.LogReport(bins);
         }
 
         if (Keyboard.current.ctrlKey.isPressed)

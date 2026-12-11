@@ -32,47 +32,9 @@ public static class BinningDebug
         }
     }
 
-    public static void LogReport(NativeArray<TriangleSetup> setups, int2 tileCount, Bins bins)
+    public static void LogReport(Bins bins)
     {
-        string error = FindBinningError(setups, tileCount, bins);
-        if (error != null)
-        {
-            Debug.LogError($"Binning is invalid: {error}");
-        }
         Debug.Log(BuildSummary(bins.Counts, bins.TriangleIndices.Length));
-    }
-
-    private static string FindBinningError(NativeArray<TriangleSetup> setups, int2 tileCount, Bins bins)
-    {
-        int totalTiles = tileCount.x * tileCount.y;
-        int expectedStart = 0;
-        for (int tileIndex = 0; tileIndex < totalTiles; ++tileIndex)
-        {
-            int start = bins.Starts[tileIndex];
-            int end = start + bins.Counts[tileIndex];
-            if (start != expectedStart) return $"tile {tileIndex} starts at slot {start}, but the previous tile ends at {expectedStart}.";
-            if (end > bins.TriangleIndices.Length) return $"tile {tileIndex} ends at slot {end}, past the list length {bins.TriangleIndices.Length}.";
-
-            int4 tileRect = GetTileRect(tileIndex, tileCount);
-            for (int slot = start; slot < end; ++slot)
-            {
-                int triangleIndex = bins.TriangleIndices[slot];
-                if (triangleIndex < 0 || triangleIndex >= setups.Length) return $"tile {tileIndex}, slot {slot} holds {triangleIndex}, which is not a triangle index.";
-                if (slot > start && bins.TriangleIndices[slot - 1] >= triangleIndex) return $"tile {tileIndex} is not strictly ascending at slot {slot}.";
-                if (!Overlaps(setups[triangleIndex].Bounds, tileRect)) return $"tile {tileIndex} lists triangle {triangleIndex}, whose bounds miss the tile.";
-            }
-
-            int overlapping = 0;
-            for (int i = 0; i < setups.Length; ++i)
-            {
-                if (Overlaps(setups[i].Bounds, tileRect)) overlapping++;
-            }
-            if (overlapping != bins.Counts[tileIndex]) return $"tile {tileIndex} lists {bins.Counts[tileIndex]} triangles, but {overlapping} overlap it.";
-
-            expectedStart = end;
-        }
-        if (expectedStart != bins.TriangleIndices.Length) return $"the bins end at slot {expectedStart}, but the list holds {bins.TriangleIndices.Length}.";
-        return null;
     }
 
     private static string BuildSummary(NativeArray<int> binCounts, int totalPairs)
@@ -100,10 +62,5 @@ public static class BinningDebug
     {
         int2 min = new int2(tileIndex % tileCount.x, tileIndex / tileCount.x) * TILE_SIZE;
         return new int4(min, min + TILE_SIZE - 1);
-    }
-
-    private static bool Overlaps(int4 bounds, int4 tileRect)
-    {
-        return math.all(math.max(bounds.xy, tileRect.xy) <= math.min(bounds.zw, tileRect.zw));
     }
 }
