@@ -7,6 +7,7 @@ using Unity.Profiling;
 
 public class WorldToClipStage : IDisposable
 {
+    private const int BATCH_SIZE = 1;
     private static readonly ProfilerMarker marker = new ProfilerMarker("CpuRenderer.WorldToClip");
     private NativeList<float4> clipVertices;
 
@@ -25,7 +26,7 @@ public class WorldToClipStage : IDisposable
                 Instances = instances,
                 VertexBuffer = meshLibrary.VertexBuffer.AsArray(),
                 ClipVertices = clipVertices.AsArray()
-            }.Run();
+            }.Schedule(instances.Length, BATCH_SIZE).Complete();
             return clipVertices.AsArray();
         }
     }
@@ -49,22 +50,19 @@ public class WorldToClipStage : IDisposable
 }
 
 [BurstCompile(CompileSynchronously = true)]
-public struct WorldToClipJob : IJob
+public struct WorldToClipJob : IJobParallelFor
 {
     [ReadOnly] public NativeArray<MeshInstance> Instances;
     [ReadOnly] public NativeArray<float3> VertexBuffer;
-    [WriteOnly] public NativeArray<float4> ClipVertices;
+    [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<float4> ClipVertices;
 
-    public void Execute()
+    public void Execute(int instanceIndex)
     {
-        for (int i = 0; i < Instances.Length; ++i)
+        MeshInstance meshInstance = Instances[instanceIndex];
+        float4x4 mvp = meshInstance.ModelViewProjection;
+        for (int v = 0; v < meshInstance.Mesh.VertexCount; ++v)
         {
-            MeshInstance meshInstance = Instances[i];
-            float4x4 mvp = meshInstance.ModelViewProjection;
-            for (int v = 0; v < meshInstance.Mesh.VertexCount; ++v)
-            {
-                ClipVertices[meshInstance.FirstClipVertex + v] = math.mul(mvp, new float4(VertexBuffer[meshInstance.Mesh.FirstVertex + v], 1f));
-            }
+            ClipVertices[meshInstance.FirstClipVertex + v] = math.mul(mvp, new float4(VertexBuffer[meshInstance.Mesh.FirstVertex + v], 1f));
         }
     }
 }

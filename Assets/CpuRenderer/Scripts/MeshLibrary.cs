@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 public struct MeshEntry
 {
@@ -40,6 +41,8 @@ public class MeshLibrary : IDisposable
 
     private MeshEntry Add(Mesh mesh)
     {
+        Debug.Assert(mesh.isReadable, $"{mesh.name} needs Read/Write enabled.");
+
         Vector3[] vertices = mesh.vertices;
         int[] indices = mesh.triangles;
 

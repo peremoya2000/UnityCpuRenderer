@@ -82,9 +82,8 @@ public class GatherStage : IDisposable
     private static Mesh GetMesh(MeshRenderer renderer)
     {
         renderer.TryGetComponent(out MeshFilter filter);
-        Debug.Assert(filter != null && filter.sharedMesh != null, $"{renderer.name} has a MeshRenderer but no mesh.", renderer);
-        Debug.Assert(filter.sharedMesh.isReadable, $"{filter.sharedMesh.name} needs Read/Write enabled.", renderer);
-        Debug.Assert(!renderer.isPartOfStaticBatch, $"{renderer.name} was static-batched. Turn off Static Batching in Player Settings.", renderer);
+        Debug.Assert(filter != null && filter.sharedMesh != null, "MeshRenderer has no mesh.", renderer);
+        Debug.Assert(!renderer.isPartOfStaticBatch, "Found a static-batched mesh. Turn off Static Batching in Player Settings.", renderer);
         return filter.sharedMesh;
     }
 }

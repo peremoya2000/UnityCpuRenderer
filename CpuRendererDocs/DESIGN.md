@@ -82,7 +82,7 @@ Ordering rationale — everything cheap that can reject a triangle happens befor
   asks for it.
 - **Compact survivors** into a dense array so setup and binning don't re-test liveness or waste SIMD
   lanes on dead entries. Backface cull, off-screen reject, near clip and compaction are one stage, written with the same
-  count → offsets → scatter helper as binning (each chunk counts its 0–6 output triangles, then writes
+  count → offsets → scatter helper as binning (each slice counts its 0–6 output triangles, then writes
   into its reserved range) — deterministic, no atomic append.
 - Project, bbox and setup are one job. Projection (divide by `w`, convert to fixed point) is only
   ever consumed by setup, and bbox is logically independent of it — a single `IJobParallelFor` over
@@ -153,16 +153,16 @@ tile job then streams a contiguous run — that layout is the whole point.
 
 Built without atomics in three steps:
 
-1. **Count.** Triangles are split into fixed chunks (`chunk = triIndex / CHUNK_SIZE`). Each chunk
-   counts how many of its triangles touch each tile, into its own row of a `numChunks × numTiles`
-   int array (e.g. 64 × 240 × 4B = 60 KB, no allocation, no contention). Rows are keyed by chunk,
+1. **Count.** Triangles are split into fixed slices (`slice = triIndex / SLICE_SIZE`). Each slice
+   counts how many of its triangles touch each tile, into its own row of a `numSlices × numTiles`
+   int array (e.g. 64 × 240 × 4B = 60 KB, no allocation, no contention). Rows are keyed by slice,
    never by worker thread: `IJobParallelFor` hands batches to whichever worker is free, so a
    thread-keyed row would be counted and scattered by different triangle sets.
 2. **Turn counts into offsets.** Walk that table once, single-threaded, **tile-major** (for each tile,
-   for each chunk), keeping a running total: the first bucket starts at 0, the next starts after it,
-   and so on. Tile-major order is what makes each tile's list contiguous. Each `(chunk, tile)` pair
+   for each slice), keeping a running total: the first bucket starts at 0, the next starts after it,
+   and so on. Tile-major order is what makes each tile's list contiguous. Each `(slice, tile)` pair
    ends up with the exact slot range it owns. 15360 additions.
-3. **Scatter.** Re-run the tile-range loop per chunk, writing each triangle index into its chunk's
+3. **Scatter.** Re-run the tile-range loop per slice, writing each triangle index into its slice's
    reserved slot.
 
 Deterministic, zero atomics, zero per-frame allocation, exact sizing. Pass 3 reuses the bbox computed at setup, so it is only a rect loop.
@@ -706,6 +706,7 @@ No occlusion culling. It only attacks *geometry* throughput, and there is no evi
 | **Bilinear filtering** | **Rejected for textures** | Same reason. It is *magnification* that makes texels chunky, and bilinear is precisely what softens them. **The visibility map is the deliberate exception** (§4): Quake also paired nearest-sampled textures with a smoothly interpolated lightmap, and without it a coarse map reads as blocky shadows rather than soft ones. |
 | **Trilinear (blending between levels)** | **Rejected** | Redundant: dithered level selection (§3) already delivers the same expected result while keeping every pixel one raw texel. Trilinear would be a second sampling path with two texel fetches per pixel. |
 | **Separate full-screen clear job** | **Possible, not planned** | Could run alongside the front end, with only the tile job waiting on it. The tile clears its own rect instead (§3): one job fewer. |
+| **Per-triangle counts for the cull/clip scatter** | **Possible, not planned** | The count pass stores each source triangle's output count (0–6, one byte), and the scatter re-clips only triangles whose count is non-zero, so back-facing and off-screen triangles are tested once instead of twice. Per-instance counts can't do this: they only skip instances with nothing visible. Costs a byte per visible source triangle plus a per-instance offset into that array. Pick it up only if the profile shows the second pass matters. |
 | **One-frame-behind pipelining** | **Deferred** | Real throughput win, but costs determinism and debuggability. Not before a measurement demands it. |
 | **GPU / compute-shader hybrid** | **Rejected** | Defeats the premise of the project. |
 | **8-bit indexed color pipeline** | **Rejected** | 32-bit chosen. Keeps real alpha blending available. |

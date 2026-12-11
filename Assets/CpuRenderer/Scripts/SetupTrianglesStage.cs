@@ -9,6 +9,7 @@ using static Rasterizer;
 
 public class SetupTrianglesStage : IDisposable
 {
+    private const int BATCH_SIZE = 64;
     private static readonly ProfilerMarker marker = new ProfilerMarker("CpuRenderer.Setup");
 
     private readonly int2 renderSize;
@@ -30,7 +31,7 @@ public class SetupTrianglesStage : IDisposable
                 ClippedTriangles = clippedTriangles,
                 Setups = setups.AsArray(),
                 RenderSize = renderSize,
-            }.Run();
+            }.Schedule(clippedTriangles.Length, BATCH_SIZE).Complete();
             return setups.AsArray();
         }
     }
@@ -45,18 +46,15 @@ public class SetupTrianglesStage : IDisposable
 }
 
 [BurstCompile(CompileSynchronously = true)]
-public struct SetupTrianglesJob : IJob
+public struct SetupTrianglesJob : IJobParallelFor
 {
     [ReadOnly] public NativeArray<ClippedTriangle> ClippedTriangles;
     [WriteOnly] public NativeArray<TriangleSetup> Setups;
     public int2 RenderSize;
 
-    public void Execute()
+    public void Execute(int i)
     {
-        for (int i = 0; i < ClippedTriangles.Length; ++i)
-        {
-            ClippedTriangle triangle = ClippedTriangles[i];
-            Setups[i] = Rasterizer.SetupTriangle(triangle.V0, triangle.V1, triangle.V2, triangle.Color, RenderSize);
-        }
+        ClippedTriangle triangle = ClippedTriangles[i];
+        Setups[i] = Rasterizer.SetupTriangle(triangle.V0, triangle.V1, triangle.V2, triangle.Color, RenderSize);
     }
 }
