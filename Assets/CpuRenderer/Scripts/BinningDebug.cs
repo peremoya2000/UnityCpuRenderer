@@ -6,10 +6,10 @@ using static Rasterizer;
 public static class BinningDebug
 {
     private const float HEATMAP_FULL_LOG2 = 10f;
-    private const float HEATMAP_OPACITY = 0.5f;
+    private const float HEATMAP_COLD_HUE = 240f / 360f;
+    private const float HEATMAP_MIN_BRIGHTNESS = 0.35f;
 
-    private static readonly Color32 coldColor = new Color32(0, 64, 255, 255);
-    private static readonly Color32 hotColor = new Color32(255, 0, 0, 255);
+    private static readonly float3 lumaWeights = new float3(0.2126f, 0.7152f, 0.0722f);
 
     public static void DrawHeatmap(Framebuffer framebuffer, int2 tileCount, Bins bins)
     {
@@ -19,14 +19,17 @@ public static class BinningDebug
             if (count == 0) continue;
 
             float heat = math.saturate(math.log2(1 + count) / HEATMAP_FULL_LOG2);
-            Color32 tint = Color32.Lerp(coldColor, hotColor, heat);
+            Color hue = Color.HSVToRGB(math.lerp(HEATMAP_COLD_HUE, 0f, heat), 1f, 1f);
             int4 tileRect = GetTileRect(tileIndex, tileCount);
             for (int y = tileRect.y; y <= tileRect.w; ++y)
             {
                 for (int x = tileRect.x; x <= tileRect.z; ++x)
                 {
                     int index = y * framebuffer.BufferWidth + x;
-                    framebuffer.Color[index] = Color32.Lerp(framebuffer.Color[index], tint, HEATMAP_OPACITY);
+                    Color32 pixel = framebuffer.Color[index];
+                    float luma = math.dot(new float3(pixel.r, pixel.g, pixel.b), lumaWeights) / 255f;
+                    float brightness = math.lerp(HEATMAP_MIN_BRIGHTNESS, 1f, luma);
+                    framebuffer.Color[index] = new Color(hue.r * brightness, hue.g * brightness, hue.b * brightness);
                 }
             }
         }

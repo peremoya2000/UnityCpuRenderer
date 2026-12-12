@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
-using static UnityEditor.Searcher.SearcherWindow.Alignment;
 
 [RequireComponent(typeof(Camera))]
 public class DemoCamera : MonoBehaviour
@@ -78,8 +77,8 @@ public class DemoCamera : MonoBehaviour
 
             Vector2 moveDelta = Vector2.ClampMagnitude(controls.DemoCamera.Move.ReadValue<Vector2>(), 1f);
             float speed = moveSpeed * (controls.DemoCamera.FastMove.IsPressed() ? fastMultiplier : 1f);
-            Vector3 targetMove = speed * (transform.forward * moveDelta.y 
-                                                            + transform.right * moveDelta.x 
+            Vector3 targetMove = speed * (transform.forward * moveDelta.y
+                                                            + transform.right * moveDelta.x
                                                             + transform.up * controls.DemoCamera.Vertical.ReadValue<float>());
             smoothMoveVelocity = Vector3.Lerp(smoothMoveVelocity, targetMove, 1f - Mathf.Exp(-moveDampingSpeed * Time.deltaTime));
             transform.position += smoothMoveVelocity * Time.deltaTime;

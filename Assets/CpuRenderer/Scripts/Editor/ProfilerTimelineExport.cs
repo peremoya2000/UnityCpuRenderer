@@ -200,10 +200,11 @@ public static class ProfilerTimelineExport
         text.AppendLine();
         text.AppendLine($"- Frames: {frames.Count} of Profiler frames {ProfilerDriver.firstFrameIndex}–{ProfilerDriver.lastFrameIndex} contain `{STAGE_PREFIX}` markers. Median frame (by renderer window): {median.Index}.");
         text.AppendLine($"- Lanes: main thread + {laneCount - 1} job workers.");
+        text.AppendLine($"- Target: {ProfilerDriver.GetConnectionIdentifier(ProfilerDriver.connectedProfiler)}. A player build has no safety checks or Jobs Debugger; the next line applies to Editor targets only.");
         text.AppendLine($"- Editor settings now: JobWorkerCount {JobsUtility.JobWorkerCount}, Burst {OnOff(BurstCompiler.Options.EnableBurstCompilation)}, " +
                         $"Burst safety checks {OnOff(BurstCompiler.Options.EnableBurstSafetyChecks)}, Jobs Debugger {OnOff(JobsUtility.JobDebuggerEnabled)}, Deep Profile {OnOff(ProfilerDriver.deepProfiling)}.");
         text.AppendLine($"- Unity {Application.unityVersion}, {SystemInfo.processorType.Trim()}.");
-        text.AppendLine("- Editor timings include Profiler overhead. Compare runs of the same view and settings.");
+        text.AppendLine("- Timings include Profiler overhead. Compare runs of the same target, view and settings.");
         text.AppendLine();
 
         AppendJobTable(text, frames, median, laneCount);
