@@ -57,6 +57,8 @@ public class GatherStage : IDisposable
     {
         meshInstances.Clear();
         int clipVertexCount = 0;
+        Vector3 cameraPosition = camera.transform.position;
+        float nearClipPlane = camera.nearClipPlane;
 
         MeshRenderer[] renderers = UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.InstanceID);
         for (int i = 0; i < renderers.Length; ++i)
@@ -64,14 +66,15 @@ public class GatherStage : IDisposable
             MeshRenderer renderer = renderers[i];
             if (!renderer.enabled) continue;
             Bounds bounds = renderer.bounds;
-            if (Geometry.IsBoxOffScreen(viewProjection, bounds.center, bounds.extents, camera.nearClipPlane))
+            if (Geometry.IsBoxOffScreen(viewProjection, bounds.center, bounds.extents, nearClipPlane))
             {
                 continue;
             }
-            MeshInstance meshInstance = default;
+            MeshInstance meshInstance;
             meshInstance.Mesh = meshLibrary.GetOrAdd(GetMesh(renderer));
-            meshInstance.ModelViewProjection = viewProjection * renderer.transform.localToWorldMatrix;
-            meshInstance.LocalCameraPosition = math.mul(math.inverse(renderer.transform.localToWorldMatrix), new float4(camera.transform.position, 1f)).xyz;
+            Matrix4x4 localToWorldMatrix = renderer.transform.localToWorldMatrix;
+            meshInstance.ModelViewProjection = viewProjection * localToWorldMatrix;
+            meshInstance.LocalCameraPosition = math.mul(math.inverse(localToWorldMatrix), new float4(cameraPosition, 1f)).xyz;
             meshInstance.FirstClipVertex = clipVertexCount;
             meshInstances.Add(meshInstance);
 
