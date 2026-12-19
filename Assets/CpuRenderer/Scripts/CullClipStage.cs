@@ -4,6 +4,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 using Unity.Profiling;
+using UnityEngine;
 using static Geometry;
 
 public class CullClipStage : IDisposable
@@ -87,15 +88,22 @@ public struct CullClipInput
     [ReadOnly] public NativeArray<float4> ClipVertices;
     public float Near;
 
-    public FixedList512Bytes<float4> CullAndClip(MeshInstance instance, int triangle)
+    public bool TryGetVisibleTriangle(MeshInstance instance, int triangle, out float4 c0, out float4 c1, out float4 c2)
     {
         int i0 = IndexBuffer[triangle * 3 + 0];
         int i1 = IndexBuffer[triangle * 3 + 1];
         int i2 = IndexBuffer[triangle * 3 + 2];
 
-        if (math.dot(FaceNormals[triangle], VertexBuffer[instance.Mesh.FirstVertex + i0] - instance.LocalCameraPosition) > 0f) return default;
+        if (math.dot(FaceNormals[triangle], VertexBuffer[instance.Mesh.FirstVertex + i0] - instance.LocalCameraPosition) > 0f)
+        {
+            c0 = c1 = c2 = default;
+            return false;
+        }
 
-        return Geometry.ClipTriangle(ClipVertices[instance.FirstClipVertex + i0], ClipVertices[instance.FirstClipVertex + i1], ClipVertices[instance.FirstClipVertex + i2], Near, Rasterizer.GUARD_BAND_SCALE);
+        c0 = ClipVertices[instance.FirstClipVertex + i0];
+        c1 = ClipVertices[instance.FirstClipVertex + i1];
+        c2 = ClipVertices[instance.FirstClipVertex + i2];
+        return !Geometry.IsOffScreen(c0, c1, c2);
     }
 }
 
@@ -111,8 +119,17 @@ public struct CullClipCountJob : IJobParallelFor
         int count = 0;
         for (int t = instance.Mesh.FirstTriangle; t < instance.Mesh.FirstTriangle + instance.Mesh.TriangleCount; ++t)
         {
-            FixedList512Bytes<float4> polygon = Input.CullAndClip(instance, t);
-            count += math.max(polygon.Length - 2, 0);
+            if (!Input.TryGetVisibleTriangle(instance, t, out float4 v0, out float4 v1, out float4 v2)) continue;
+
+            if (Geometry.NeedsClipping(v0, v1, v2, Input.Near, Rasterizer.GUARD_BAND_SCALE))
+            {
+                FixedList512Bytes<float4> polygon = Geometry.ClipTriangle(v0, v1, v2, Input.Near, Rasterizer.GUARD_BAND_SCALE);
+                count += math.max(polygon.Length - 2, 0);
+            }
+            else
+            {
+                count++;
+            }
         }
         ClippedCounts[instanceIndex] = count;
     }
@@ -131,17 +148,33 @@ public struct CullClipScatterJob : IJobParallelFor
         int outputIndex = ClippedStarts[instanceIndex];
         for (int t = instance.Mesh.FirstTriangle; t < instance.Mesh.FirstTriangle + instance.Mesh.TriangleCount; ++t)
         {
-            FixedList512Bytes<float4> polygon = Input.CullAndClip(instance, t);
-            for (int j = 0; j < polygon.Length - 2; ++j)
+            if (!Input.TryGetVisibleTriangle(instance, t, out float4 v0, out float4 v1, out float4 v2)) continue;
+            Color32 color = Geometry.HashedColor(1 + t);
+
+            if (Geometry.NeedsClipping(v0, v1, v2, Input.Near, Rasterizer.GUARD_BAND_SCALE))
             {
-                ClippedTriangles[outputIndex++] = new ClippedTriangle
+                FixedList512Bytes<float4> polygon = Geometry.ClipTriangle(v0, v1, v2, Input.Near, Rasterizer.GUARD_BAND_SCALE);
+                for (int j = 0; j < polygon.Length - 2; ++j)
                 {
-                    V0 = polygon[0],
-                    V1 = polygon[j + 1],
-                    V2 = polygon[j + 2],
-                    Color = HashedColor(1 + t)
-                };
+                    AddClippedTriangle(ref outputIndex, polygon[0], polygon[j + 1], polygon[j + 2], color);
+                }
+            }
+            else
+            {
+                AddClippedTriangle(ref outputIndex, v0, v1, v2, color);
             }
         }
+    }
+
+    private void AddClippedTriangle(ref int outputIndex, float4 v0, float4 v1, float4 v2, Color32 color)
+    {
+        ClippedTriangles[outputIndex] = new ClippedTriangle
+        {
+            V0 = v0,
+            V1 = v1,
+            V2 = v2,
+            Color = color
+        };
+        outputIndex++;
     }
 }

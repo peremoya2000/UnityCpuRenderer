@@ -12,14 +12,26 @@ public static class Geometry
         public Color32 Color;
     }
 
+    public static bool NeedsClipping(float4 v0, float4 v1, float4 v2, float near, float guardBandScale)
+    {
+        float3 x = new(v0.x, v1.x, v2.x);
+        float3 y = new(v0.y, v1.y, v2.y);
+        float3 w = new(v0.w, v1.w, v2.w);
+
+        return math.any(w < near) || math.any(math.abs(x) > guardBandScale * w) || math.any(math.abs(y) > guardBandScale * w);
+    }
+
+    public static bool IsOffScreen(float4 v0, float4 v1, float4 v2)
+    {
+        float3 x = new(v0.x, v1.x, v2.x);
+        float3 y = new(v0.y, v1.y, v2.y);
+        float3 w = new(v0.w, v1.w, v2.w);
+        return math.all(x > w) || math.all(x < -w) || math.all(y > w) || math.all(y < -w);
+    }
+
     public static FixedList512Bytes<float4> ClipTriangle(float4 v0, float4 v1, float4 v2, float near, float guardBandScale)
     {
-        FixedList512Bytes<float4> polygon = default;
-        if (IsOffScreen(v0, v1, v2)) return polygon;
-
-        polygon.Add(v0);
-        polygon.Add(v1);
-        polygon.Add(v2);
+        FixedList512Bytes<float4> polygon = new() { v0, v1, v2 };
 
         polygon = ClipAgainstPlane(polygon, new float4(0f, 0f, 0f, 1f), near);
         if (!HasVertexOutsideGuardBand(polygon, guardBandScale)) return polygon;
@@ -63,14 +75,6 @@ public static class Geometry
         float distance = math.dot(plane.xyz, center) + plane.w;
         float radius = math.dot(math.abs(plane.xyz), extents);
         return distance < -radius;
-    }
-
-    private static bool IsOffScreen(float4 v0, float4 v1, float4 v2)
-    {
-        float3 x = new(v0.x, v1.x, v2.x);
-        float3 y = new(v0.y, v1.y, v2.y);
-        float3 w = new(v0.w, v1.w, v2.w);
-        return math.all(x > w) || math.all(x < -w) || math.all(y > w) || math.all(y < -w);
     }
 
     private static bool HasVertexOutsideGuardBand(FixedList512Bytes<float4> polygon, float guardBandScale)

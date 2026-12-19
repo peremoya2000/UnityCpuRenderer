@@ -12,7 +12,8 @@ public static class GeometryTests
     public static void Run()
     {
         TestNearClip();
-        TestOffScreenReject();
+        TestOffScreen();
+        TestNeedsClipping();
         TestGuardBandClip();
         TestBoxCulling();
 
@@ -33,15 +34,24 @@ public static class GeometryTests
         AssertClip(NO_GUARD_BAND, Vertex(0f, 0.4f), Vertex(1f, -1f), Vertex(2f, 0.1f));
     }
 
-    private static void TestOffScreenReject()
+    private static void TestOffScreen()
     {
-        AssertClip(NO_GUARD_BAND, Vertex(1.5f, 0f, 1f), Vertex(1.8f, 0.5f, 1f), Vertex(3f, 0f, 2f));
-        AssertClip(NO_GUARD_BAND, Vertex(-1.5f, 0f, 1f), Vertex(-1.8f, 0.5f, 1f), Vertex(-3f, 0f, 2f));
-        AssertClip(NO_GUARD_BAND, Vertex(0f, 1.5f, 1f), Vertex(0.5f, 1.8f, 1f), Vertex(0f, 3f, 2f));
-        AssertClip(NO_GUARD_BAND, Vertex(0f, -1.5f, 1f), Vertex(0.5f, -1.8f, 1f), Vertex(0f, -3f, 2f));
+        AssertOffScreen("right of the screen", Vertex(1.5f, 0f, 1f), Vertex(1.8f, 0.5f, 1f), Vertex(3f, 0f, 2f), true);
+        AssertOffScreen("left of the screen", Vertex(-1.5f, 0f, 1f), Vertex(-1.8f, 0.5f, 1f), Vertex(-3f, 0f, 2f), true);
+        AssertOffScreen("above the screen", Vertex(0f, 1.5f, 1f), Vertex(0.5f, 1.8f, 1f), Vertex(0f, 3f, 2f), true);
+        AssertOffScreen("below the screen", Vertex(0f, -1.5f, 1f), Vertex(0.5f, -1.8f, 1f), Vertex(0f, -3f, 2f), true);
+        AssertOffScreen("wrapping the top-right corner", Vertex(1.2f, 0.9f, 1f), Vertex(0.9f, 1.2f, 1f), Vertex(1.5f, 1.5f, 1f), false);
+        AssertOffScreen("on screen", Vertex(0f, 0f, 1f), Vertex(0.5f, 0f, 1f), Vertex(0f, 0.5f, 1f), false);
+    }
 
-        float4 a = Vertex(1.2f, 0.9f, 1f), b = Vertex(0.9f, 1.2f, 1f), c = Vertex(1.5f, 1.5f, 1f);
-        AssertClip(NO_GUARD_BAND, a, b, c, a, b, c);
+    private static void TestNeedsClipping()
+    {
+        AssertNeedsClipping("inside near and guard band", Vertex(0.5f, 0f, 1f), Vertex(1.5f, 0f, 1f), Vertex(0.5f, 1.5f, 1f), false);
+        AssertNeedsClipping("vertex exactly on the near plane", Vertex(0f, 0f, NEAR), Vertex(1f, 0f, 2f), Vertex(0f, 1f, 2f), false);
+        AssertNeedsClipping("vertex in front of the near plane", Vertex(0f, 0f, 0.4f), Vertex(1f, 0f, 2f), Vertex(0f, 1f, 2f), true);
+        AssertNeedsClipping("x outside the guard band", Vertex(1f, 0f, 1f), Vertex(5f, 0f, 1f), Vertex(1f, 1f, 1f), true);
+        AssertNeedsClipping("y outside the guard band", Vertex(0f, 1f, 1f), Vertex(1f, 0f, 1f), Vertex(0f, -3f, 1f), true);
+        AssertNeedsClipping("x exactly on the guard band", Vertex(2f, 0f, 1f), Vertex(0f, 1f, 1f), Vertex(0f, 0f, 1f), false);
     }
 
     private static void TestGuardBandClip()
@@ -73,6 +83,36 @@ public static class GeometryTests
     {
         bool actual = Geometry.IsBoxOffScreen(viewProjection, center, extents, NEAR);
         Debug.Assert(actual == expected, $"IsBoxOffScreen, {description}: returned {actual}, expected {expected}.");
+    }
+
+    private static void AssertOffScreen(string description, float4 a, float4 b, float4 c, bool expected)
+    {
+        AssertOffScreenOnce(description, a, b, c, expected);
+        AssertOffScreenOnce(description, b, c, a, expected);
+        AssertOffScreenOnce(description, c, a, b, expected);
+    }
+
+    private static void AssertOffScreenOnce(string description, float4 v0, float4 v1, float4 v2, bool expected)
+    {
+        bool actual = Geometry.IsOffScreen(v0, v1, v2);
+        Debug.Assert(actual == expected, $"IsOffScreen, {description}: ({v0}, {v1}, {v2}) returned {actual}, expected {expected}.");
+    }
+
+    private static void AssertNeedsClipping(string description, float4 a, float4 b, float4 c, bool expected)
+    {
+        AssertNeedsClippingOnce(description, a, b, c, expected);
+        AssertNeedsClippingOnce(description, b, c, a, expected);
+        AssertNeedsClippingOnce(description, c, a, b, expected);
+    }
+
+    private static void AssertNeedsClippingOnce(string description, float4 v0, float4 v1, float4 v2, bool expected)
+    {
+        bool actual = Geometry.NeedsClipping(v0, v1, v2, NEAR, GUARD_BAND_SCALE);
+        Debug.Assert(actual == expected, $"NeedsClipping, {description}: ({v0}, {v1}, {v2}) returned {actual}, expected {expected}.");
+        if (expected) return;
+
+        float4[] clipped = Geometry.ClipTriangle(v0, v1, v2, NEAR, GUARD_BAND_SCALE).ToArray();
+        Debug.Assert(IsSamePolygon(clipped, new[] { v0, v1, v2 }), $"NeedsClipping, {description}: returned false but ClipTriangle changed the triangle to [{string.Join(", ", clipped)}].");
     }
 
     private static void AssertClip(float guardBandScale, float4 a, float4 b, float4 c, params float4[] expected)

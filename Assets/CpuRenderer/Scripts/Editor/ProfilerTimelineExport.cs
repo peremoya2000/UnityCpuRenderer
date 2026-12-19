@@ -19,6 +19,7 @@ public static class ProfilerTimelineExport
     private const string JOB_SUFFIX = "Job";
     private const string BURST_SUFFIX = " (Burst)";
     private const string WORKER_THREAD_GROUP = "Job";
+    private const string EDITOR_LOOP_MARKER = "EditorLoop";
     private const string REPORT_FOLDER = "Logs/ProfilerTimeline";
     private const int GANTT_COLUMNS = 100;
 
@@ -58,6 +59,7 @@ public static class ProfilerTimelineExport
         public int Index;
         public long WindowStart;
         public long WindowEnd;
+        public bool IsEditorCapture;
         public List<Sample> Stages;
         public List<Lane> Lanes = new List<Lane>();
         public List<Job> Jobs;
@@ -106,6 +108,7 @@ public static class ProfilerTimelineExport
             frame.Lanes.Add(ReadLane(view, true));
         }
 
+        frame.IsEditorCapture = frame.Lanes[0].Samples.Any(s => s.Name == EDITOR_LOOP_MARKER);
         frame.Stages = frame.Lanes[0].Samples.Where(IsStage).OrderBy(s => s.Start).ToList();
         if (frame.Stages.Count == 0) return null;
         frame.WindowStart = frame.Stages[0].Start;
@@ -200,9 +203,16 @@ public static class ProfilerTimelineExport
         text.AppendLine();
         text.AppendLine($"- Frames: {frames.Count} of Profiler frames {ProfilerDriver.firstFrameIndex}–{ProfilerDriver.lastFrameIndex} contain `{STAGE_PREFIX}` markers. Median frame (by renderer window): {median.Index}.");
         text.AppendLine($"- Lanes: main thread + {laneCount - 1} job workers.");
-        text.AppendLine($"- Target: {ProfilerDriver.GetConnectionIdentifier(ProfilerDriver.connectedProfiler)}. A player build has no safety checks or Jobs Debugger; the next line applies to Editor targets only.");
-        text.AppendLine($"- Editor settings now: JobWorkerCount {JobsUtility.JobWorkerCount}, Burst {OnOff(BurstCompiler.Options.EnableBurstCompilation)}, " +
-                        $"Burst safety checks {OnOff(BurstCompiler.Options.EnableBurstSafetyChecks)}, Jobs Debugger {OnOff(JobsUtility.JobDebuggerEnabled)}, Deep Profile {OnOff(ProfilerDriver.deepProfiling)}.");
+        if (median.IsEditorCapture)
+        {
+            text.AppendLine($"- Target: Editor Play Mode (the frames contain {EDITOR_LOOP_MARKER}).");
+            text.AppendLine($"- Editor settings now: JobWorkerCount {JobsUtility.JobWorkerCount}, Burst {OnOff(BurstCompiler.Options.EnableBurstCompilation)}, " +
+                            $"Burst safety checks {OnOff(BurstCompiler.Options.EnableBurstSafetyChecks)}, Jobs Debugger {OnOff(JobsUtility.JobDebuggerEnabled)}, Deep Profile {OnOff(ProfilerDriver.deepProfiling)}.");
+        }
+        else
+        {
+            text.AppendLine($"- Target: player build (the frames contain no {EDITOR_LOOP_MARKER}). No safety checks or Jobs Debugger.");
+        }
         text.AppendLine($"- Unity {Application.unityVersion}, {SystemInfo.processorType.Trim()}.");
         text.AppendLine("- Timings include Profiler overhead. Compare runs of the same target, view and settings.");
         text.AppendLine();
